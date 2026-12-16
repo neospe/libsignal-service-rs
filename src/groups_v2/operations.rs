@@ -1517,9 +1517,7 @@ mod tests {
                 ),
             ),
             modify_member_access: Some(
-                ops.build_modify_members_access_action(
-                    AccessRequired::Member,
-                ),
+                ops.build_modify_members_access_action(AccessRequired::Member),
             ),
             modify_announcements_only: Some(
                 ops.build_modify_announcements_only_action(true),
@@ -1535,17 +1533,20 @@ mod tests {
 
         assert_eq!(changes.editor, editor);
         assert_eq!(changes.version, 5);
-        let has = |f: &dyn Fn(&GroupChange) -> bool| {
-            changes.changes.iter().any(f)
-        };
+        let has =
+            |f: &dyn Fn(&GroupChange) -> bool| changes.changes.iter().any(f);
         assert!(has(&|c| matches!(c, GroupChange::AddBannedMember(m)
             if m.user_id == banned && m.timestamp == 1_797_000_000_000)));
         assert!(has(&|c| matches!(c,
             GroupChange::DeleteBannedMember(id) if *id == unbanned)));
-        assert!(has(&|c| matches!(c,
-            GroupChange::AttributeAccess(AccessRequired::Administrator))));
-        assert!(has(&|c| matches!(c,
-            GroupChange::MemberAccess(AccessRequired::Member))));
+        assert!(has(&|c| matches!(
+            c,
+            GroupChange::AttributeAccess(AccessRequired::Administrator)
+        )));
+        assert!(has(&|c| matches!(
+            c,
+            GroupChange::MemberAccess(AccessRequired::Member)
+        )));
         assert!(has(&|c| matches!(c, GroupChange::AnnouncementOnly(true))));
         assert_eq!(changes.changes.len(), 5);
     }
