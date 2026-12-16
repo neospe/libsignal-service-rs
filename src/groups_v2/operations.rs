@@ -1026,6 +1026,65 @@ impl GroupOperations {
         )
     }
 
+    /// Bans an ACI or PNI. A member, invitee or requester is not removed by
+    /// this alone: add the matching delete action to the same change.
+    pub fn build_ban_action(
+        &self,
+        service_id: ServiceId,
+        timestamp: u64,
+    ) -> Result<
+        proto::group_change::actions::AddMemberBannedAction,
+        GroupDecodingError,
+    > {
+        Ok(proto::group_change::actions::AddMemberBannedAction {
+            added: Some(proto::MemberBanned {
+                user_id: self.encrypt_service_id(service_id)?,
+                timestamp,
+            }),
+        })
+    }
+
+    pub fn build_unban_action(
+        &self,
+        service_id: ServiceId,
+    ) -> Result<
+        proto::group_change::actions::DeleteMemberBannedAction,
+        GroupDecodingError,
+    > {
+        Ok(proto::group_change::actions::DeleteMemberBannedAction {
+            deleted_user_id: self.encrypt_service_id(service_id)?,
+        })
+    }
+
+    /// Who may change the title, description, avatar and timer.
+    pub fn build_modify_attributes_access_action(
+        &self,
+        access: AccessRequired,
+    ) -> proto::group_change::actions::ModifyAttributesAccessControlAction {
+        proto::group_change::actions::ModifyAttributesAccessControlAction {
+            attributes_access: access.into(),
+        }
+    }
+
+    /// Who may add members.
+    pub fn build_modify_members_access_action(
+        &self,
+        access: AccessRequired,
+    ) -> proto::group_change::actions::ModifyMembersAccessControlAction {
+        proto::group_change::actions::ModifyMembersAccessControlAction {
+            members_access: access.into(),
+        }
+    }
+
+    pub fn build_modify_announcements_only_action(
+        &self,
+        announcements_only: bool,
+    ) -> proto::group_change::actions::ModifyAnnouncementsOnlyAction {
+        proto::group_change::actions::ModifyAnnouncementsOnlyAction {
+            announcements_only,
+        }
+    }
+
     /// Create a presentation from a credential for adding a member to a group.
     ///
     /// This creates a ZK proof (ExpiringProfileKeyCredentialPresentation) that the
@@ -1434,5 +1493,60 @@ mod tests {
         assert_ne!(encrypted1, encrypted2);
         assert_eq!(ops.decrypt_title(&encrypted1), title);
         assert_eq!(ops.decrypt_title(&encrypted2), title);
+    }
+
+    #[test]
+    fn roundtrip_moderation_actions() {
+        let ops = create_group_operations();
+        let editor = Aci::from_uuid_bytes([1; 16]);
+        let banned = ServiceId::from(Aci::from_uuid_bytes([2; 16]));
+        let unbanned = ServiceId::from(Pni::from_uuid_bytes([3; 16]));
+        let actions = proto::group_change::Actions {
+            source_user_id: ops.encrypt_aci(editor).unwrap(),
+            group_id: vec![0; 32],
+            version: 5,
+            add_members_banned: vec![ops
+                .build_ban_action(banned, 1_797_000_000_000)
+                .unwrap()],
+            delete_members_banned: vec![ops
+                .build_unban_action(unbanned)
+                .unwrap()],
+            modify_attributes_access: Some(
+                ops.build_modify_attributes_access_action(
+                    AccessRequired::Administrator,
+                ),
+            ),
+            modify_member_access: Some(
+                ops.build_modify_members_access_action(
+                    AccessRequired::Member,
+                ),
+            ),
+            modify_announcements_only: Some(
+                ops.build_modify_announcements_only_action(true),
+            ),
+            ..Default::default()
+        };
+        let changes = ops
+            .decrypt_group_change(proto::GroupChange {
+                actions: actions.encode_to_vec(),
+                ..Default::default()
+            })
+            .unwrap();
+
+        assert_eq!(changes.editor, editor);
+        assert_eq!(changes.version, 5);
+        let has = |f: &dyn Fn(&GroupChange) -> bool| {
+            changes.changes.iter().any(f)
+        };
+        assert!(has(&|c| matches!(c, GroupChange::AddBannedMember(m)
+            if m.user_id == banned && m.timestamp == 1_797_000_000_000)));
+        assert!(has(&|c| matches!(c,
+            GroupChange::DeleteBannedMember(id) if *id == unbanned)));
+        assert!(has(&|c| matches!(c,
+            GroupChange::AttributeAccess(AccessRequired::Administrator))));
+        assert!(has(&|c| matches!(c,
+            GroupChange::MemberAccess(AccessRequired::Member))));
+        assert!(has(&|c| matches!(c, GroupChange::AnnouncementOnly(true))));
+        assert_eq!(changes.changes.len(), 5);
     }
 }
